@@ -196,6 +196,22 @@ export function SistemaProvider({ children }) {
     setGastos((prev) => prev.filter((g) => g.id !== idGasto));
   };
 
+  const cambiarEstadoCliente = (idCliente, nuevoEstado) => {
+  setClientes((prev) =>
+    prev.map((cliente) =>
+      cliente.id === idCliente
+        ? {
+            ...cliente,
+            estadoManual:
+              nuevoEstado === 'activo' || nuevoEstado === 'inactivo'
+                ? nuevoEstado
+                : null,
+          }
+        : cliente
+    )
+  );
+};
+
   return (
     <SistemaContext.Provider
       value={{
@@ -215,6 +231,7 @@ export function SistemaProvider({ children }) {
         setGastos,
         agregarGasto,
         eliminarGasto,
+        cambiarEstadoCliente,
       }}
     >
       {children}

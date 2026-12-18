@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSistema } from '../context/SistemaContext';
-import { UserPlus, History, Phone, MapPin, FileText, Trash2 } from 'lucide-react';
+import { UserPlus, History, Phone, MapPin, FileText, Trash2, RotateCcw, Building2 } from 'lucide-react';
 
 const FORM_CLIENTE = {
   nombre: '',
@@ -10,26 +10,54 @@ const FORM_CLIENTE = {
   correo: '',
   rfc: '',
   direccion: '',
+  clienteReferido: '',
 };
 
 const DIAS_LIMITE_INACTIVIDAD = 30;
 
+function obtenerComprasDelCliente(cliente, ventas) {
+  const nombreNorm = cliente.nombre?.trim().toLowerCase();
+  return ventas.filter(
+    (v) =>
+      v.clienteId === cliente.id ||
+      (!v.clienteId && Boolean(nombreNorm) && v.clienteNombre?.trim().toLowerCase() === nombreNorm)
+  );
+}
+
 function obtenerEstadoCliente(cliente, comprasCliente) {
-  let ultimaFechaStr = null;
+  let ultimaCompraStr = null;
 
   if (comprasCliente.length > 0) {
-    // Buscamos la fecha de compra más reciente (formato YYYY-MM-DD)
-    ultimaFechaStr = comprasCliente.reduce((masReciente, venta) => {
+    ultimaCompraStr = comprasCliente.reduce((masReciente, venta) => {
       if (!venta.fecha) return masReciente;
       return !masReciente || venta.fecha > masReciente ? venta.fecha : masReciente;
     }, null);
-  } else if (cliente.fechaRegistro) {
-    // Si es cliente nuevo sin compras, contamos desde su fecha de registro
-    ultimaFechaStr = cliente.fechaRegistro;
   }
 
+  const hayCompraPosteriorAManual =
+    Boolean(cliente.estadoManual) &&
+    Boolean(ultimaCompraStr) &&
+    (!cliente.estadoManualFecha || ultimaCompraStr >= cliente.estadoManualFecha);
+
+  if (cliente.estadoManual && !hayCompraPosteriorAManual) {
+    const esActivoManual = cliente.estadoManual === 'activo';
+    return {
+      activo: esActivoManual,
+      etiqueta: esActivoManual ? 'Activo' : 'Inactivo',
+      detalle: 'Manual (clic para cambiar)',
+      esManual: true,
+    };
+  }
+
+  const ultimaFechaStr = ultimaCompraStr || cliente.fechaRegistro || null;
+
   if (!ultimaFechaStr) {
-    return { activo: false, etiqueta: 'Inactivo', detalle: 'Sin compras' };
+    return {
+      activo: false,
+      etiqueta: 'Inactivo',
+      detalle: 'Sin compras',
+      esManual: false,
+    };
   }
 
   const ultimaFecha = new Date(`${ultimaFechaStr}T00:00:00`);
@@ -43,6 +71,7 @@ function obtenerEstadoCliente(cliente, comprasCliente) {
       activo: true,
       etiqueta: 'Activo',
       detalle: comprasCliente.length > 0 ? `Última compra hace ${diasSinActividad}d` : 'Recién registrado',
+      esManual: false,
     };
   }
 
@@ -50,11 +79,12 @@ function obtenerEstadoCliente(cliente, comprasCliente) {
     activo: false,
     etiqueta: 'Inactivo',
     detalle: `Hace ${diasSinActividad} días`,
+    esManual: false,
   };
 }
 
 export default function Clientes() {
-  const { clientes, agregarCliente, eliminarCliente, ventas } = useSistema();
+  const { clientes, agregarCliente, cambiarEstadoCliente, eliminarCliente, ventas } = useSistema();
   const [form, setForm] = useState(FORM_CLIENTE);
   const [clienteSeleccionado, setClienteSeleccionado] = useState(null);
 
@@ -80,7 +110,7 @@ export default function Clientes() {
   };
 
   const ventasDelCliente = clienteSeleccionado
-    ? ventas.filter((v) => v.clienteId === clienteSeleccionado.id)
+    ? obtenerComprasDelCliente(clienteSeleccionado, ventas)
     : [];
 
   return (
@@ -88,7 +118,7 @@ export default function Clientes() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Directorio de Clientes</h1>
-          <p className="page-subtitle">Registro de clientes, datos fiscales e historial de compras por cuenta</p>
+          <p className="page-subtitle">Registro de clientes, datos fiscales, referidos e historial de compras</p>
         </div>
       </div>
 
@@ -102,6 +132,12 @@ export default function Clientes() {
           <input name="correo" placeholder="Correo Electrónico" value={form.correo} onChange={handleChange} />
           <input name="rfc" placeholder="RFC (opcional)" value={form.rfc} onChange={handleChange} />
           <input name="direccion" placeholder="Dirección" value={form.direccion} onChange={handleChange} />
+          <input
+            name="clienteReferido"
+            placeholder="Empresa o cliente referido (opcional)"
+            value={form.clienteReferido}
+            onChange={handleChange}
+          />
           <button type="submit">
             <UserPlus size={18} />
             Agregar cliente
@@ -109,7 +145,7 @@ export default function Clientes() {
         </form>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: clienteSeleccionado ? '1.3fr 1fr' : '1fr', gap: '20px' }}>
+      <div className={clienteSeleccionado ? 'split-grid' : undefined}>
         <div className="table-container">
           <table>
             <thead>
@@ -123,19 +159,20 @@ export default function Clientes() {
                 <th>Compras</th>
                 <th>Total Comprado</th>
                 <th>Dirección</th>
+                <th>Empresa / Cliente Referido</th>
                 <th>Acciones</th>
               </tr>
             </thead>
             <tbody>
               {clientes.length === 0 ? (
                 <tr>
-                  <td colSpan="10" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '28px' }}>
+                  <td colSpan="11" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '28px' }}>
                     Aún no hay clientes registrados. Agrega el primero arriba.
                   </td>
                 </tr>
               ) : (
                 clientes.map((c) => {
-                  const comprasCliente = ventas.filter((v) => v.clienteId === c.id);
+                  const comprasCliente = obtenerComprasDelCliente(c, ventas);
                   const totalGastado = comprasCliente.reduce((acc, v) => acc + v.total, 0);
                   const estado = obtenerEstadoCliente(c, comprasCliente);
 
@@ -148,19 +185,40 @@ export default function Clientes() {
                         )}
                       </td>
                       <td>
-                        <span
-                          style={{
-                            display: 'inline-block',
-                            padding: '3px 10px',
-                            borderRadius: '999px',
-                            fontSize: '0.78rem',
-                            fontWeight: 600,
-                            backgroundColor: estado.activo ? 'rgba(34, 197, 94, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                            color: estado.activo ? 'var(--success, #22c55e)' : 'var(--danger, #ef4444)',
-                          }}
-                        >
-                          {estado.etiqueta}
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              cambiarEstadoCliente(c.id, estado.activo ? 'inactivo' : 'activo')
+                            }
+                            title="Clic para cambiar entre Activo e Inactivo"
+                            style={{
+                              display: 'inline-block',
+                              padding: '3px 10px',
+                              borderRadius: '999px',
+                              fontSize: '0.78rem',
+                              fontWeight: 600,
+                              border: '1px solid transparent',
+                              cursor: 'pointer',
+                              backgroundColor: estado.activo ? 'rgba(34, 197, 94, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+                              color: estado.activo ? 'var(--success, #22c55e)' : 'var(--danger, #ef4444)',
+                            }}
+                          >
+                            {estado.etiqueta}
+                          </button>
+
+                          {estado.esManual && (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-icon"
+                              onClick={() => cambiarEstadoCliente(c.id, null)}
+                              title="Volver a estado automático por actividad"
+                              style={{ padding: '3px 6px', fontSize: '0.72rem' }}
+                            >
+                              <RotateCcw size={12} />
+                            </button>
+                          )}
+                        </div>
                         <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '3px' }}>
                           {estado.detalle}
                         </div>
@@ -174,6 +232,7 @@ export default function Clientes() {
                         ${totalGastado.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
                       </td>
                       <td>{c.direccion || '—'}</td>
+                      <td>{c.clienteReferido || '—'}</td>
                       <td>
                         <div style={{ display: 'flex', gap: '6px' }}>
                           <button
@@ -211,11 +270,16 @@ export default function Clientes() {
                 Cerrar
               </button>
             </div>
-            <p className="page-subtitle" style={{ marginBottom: '16px' }}>
+            <p className="page-subtitle" style={{ marginBottom: '8px' }}>
               <Phone size={13} /> {clienteSeleccionado.telefonoE || 'Sin tel. empresa'} ·{' '}
               <Phone size={13} /> {clienteSeleccionado.telefonoW || 'Sin WhatsApp'} ·{' '}
               <MapPin size={13} /> {clienteSeleccionado.direccion || 'Sin dirección'}
             </p>
+            {clienteSeleccionado.clienteReferido && (
+              <p className="page-subtitle" style={{ marginBottom: '16px', color: 'var(--accent)' }}>
+                <Building2 size={13} /> Empresa / cliente referido: <strong>{clienteSeleccionado.clienteReferido}</strong>
+              </p>
+            )}
 
             {ventasDelCliente.length === 0 ? (
               <p style={{ color: 'var(--text-muted)' }}>Este cliente todavía no tiene compras registradas.</p>
